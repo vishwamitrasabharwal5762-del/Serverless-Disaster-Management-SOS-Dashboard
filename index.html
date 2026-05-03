@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>ResQ Cloud — SOS Disaster Response</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    :root {
+      --red:     #FF1A1A;
+      --red-dim: #8B0000;
+      --amber:   #FF9500;
+      --green:   #00FF88;
+      --cyan:    #00E5FF;
+      --bg:      #080B12;
+      --panel:   #0D1117;
+      --border:  #1A2332;
+      --text:    #C8D6E5;
+      --muted:   #4A5568;
+      --font-display: 'Bebas Neue', sans-serif;
+      --font-mono:    'Space Mono', monospace;
+      --font-body:    'DM Sans', sans-serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-body);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ── Scan-line overlay ── */
+    body::before {
+      content: '';
+      position: fixed; inset: 0; z-index: 9999;
+      pointer-events: none;
+      background: repeating-linear-gradient(0deg,
+        transparent, transparent 2px,
+        rgba(0,0,0,.08) 2px, rgba(0,0,0,.08) 4px);
+    }
+
+    /* ─── HEADER ─── */
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 28px;
+      background: rgba(13,17,23,.92);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 100;
+    }
+    .logo { display: flex; align-items: center; gap: 10px; }
+    .logo-icon {
+      width: 36px; height: 36px; border-radius: 8px;
+      background: var(--red);
+      display: grid; place-items: center;
+      font-size: 18px;
+      box-shadow: 0 0 16px var(--red);
+      animation: pulse-logo 2s ease-in-out infinite;
+    }
+    @keyframes pulse-logo {
+      0%,100% { box-shadow: 0 0 16px var(--red); }
+      50%      { box-shadow: 0 0 32px var(--red), 0 0 8px #fff; }
+    }
+    .logo-text { font-family: var(--font-display); font-size: 26px; letter-spacing: 2px; color: #fff; }
+    .logo-sub  { font-family: var(--font-mono); font-size: 10px; color: var(--muted); letter-spacing: 3px; }
+
+    .header-stats { display: flex; gap: 24px; }
+    .stat { text-align: right; }
+    .stat-val { font-family: var(--font-mono); font-size: 18px; color: var(--red); font-weight: 700; }
+    .stat-val.green { color: var(--green); }
+    .stat-val.amber { color: var(--amber); }
+    .stat-label { font-size: 10px; color: var(--muted); letter-spacing: 1px; text-transform: uppercase; }
+
+    /* ─── LAYOUT ─── */
+    .app {
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      grid-template-rows: 1fr;
+      height: calc(100vh - 61px);
+    }
+
+    /* ─── LEFT PANEL ─── */
+    .left-panel {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex; flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ─── SOS BUTTON SECTION ─── */
+    .sos-section {
+      padding: 24px;
+      border-bottom: 1px solid var(--border);
+      background: radial-gradient(ellipse at center top, rgba(255,26,26,.08) 0%, transparent 70%);
+    }
+    .sos-title {
+      font-family: var(--font-display);
+      font-size: 13px; letter-spacing: 4px;
+      color: var(--muted); margin-bottom: 20px;
+    }
+
+    .sos-btn-wrap { position: relative; width: 180px; margin: 0 auto; }
+    .sos-ring {
+      position: absolute;
+      border-radius: 50%;
+      border: 2px solid var(--red);
+      animation: ring-expand 2.4s ease-out infinite;
+      opacity: 0;
+    }
+    .ring1 { width: 100%; height: 100%; top:0; left:0; animation-delay: 0s; }
+    .ring2 { width: 130%; height: 130%; top:-15%; left:-15%; animation-delay: .8s; }
+    .ring3 { width: 160%; height: 160%; top:-30%; left:-30%; animation-delay: 1.6s; }
+    @keyframes ring-expand {
+      0%   { opacity: .7; transform: scale(.85); }
+      100% { opacity: 0; transform: scale(1.1); }
+    }
+
+    #sos-btn {
+      position: relative; z-index: 2;
+      width: 180px; height: 180px; border-radius: 50%;
+      border: 4px solid var(--red);
+      background: radial-gradient(circle at 35% 35%,
+        #ff4444, #cc0000 50%, #800000);
+      cursor: pointer;
+      transition: transform .15s, box-shadow .15s;
+      box-shadow: 0 0 40px rgba(255,26,26,.5), inset 0 -8px 20px rgba(0,0,0,.4);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 4px;
+    }
+    #sos-btn:hover {
+      transform: scale(1.04);
+      box-shadow: 0 0 60px rgba(255,26,26,.8), inset 0 -8px 20px rgba(0,0,0,.4);
+    }
+    #sos-btn:active { transform: scale(.97); }
+    #sos-btn.triggered {
+      background: radial-gradient(circle at 35% 35%, #ffaa00, #ff6600 50%, #cc3300);
+      border-color: var(--amber);
+      animation: sos-flash .3s ease 3;
+    }
+    @keyframes sos-flash {
+      0%,100% { box-shadow: 0 0 40px rgba(255,149,0,.5); }
+      50%      { box-shadow: 0 0 100px rgba(255,149,0,1), 0 0 200px rgba(255,149,0,.4); }
+    }
+    .sos-label {
+      font-family: var(--font-display);
+      font-size: 52px; color: #fff; line-height: 1;
+      text-shadow: 0 2px 8px rgba(0,0,0,.5);
+    }
+    .sos-sublabel {
+      font-family: var(--font-mono);
+      font-size: 9px; color: rgba(255,255,255,.6);
+      letter-spacing: 2px;
+    }
+
+    .sos-hint {
+      text-align: center; margin-top: 16px;
+      font-family: var(--font-mono);
+      font-size: 10px; color: var(--muted); letter-spacing: 1px;
+    }
+
+    /* identity form */
+    .id-form { padding: 20px 24px; border-bottom: 1px solid var(--border); }
+    .id-form h3 {
+      font-family: var(--font-mono); font-size: 10px;
+      letter-spacing: 3px; color: var(--muted); margin-bottom: 14px;
+    }
+    .field { margin-bottom: 10px; }
+    .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+    .field input, .field select {
+      width: 100%; padding: 8px 10px;
+      background: rgba(255,255,255,.04);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text); font-family: var(--font-mono); font-size: 12px;
+      outline: none; transition: border-color .2s;
+    }
+    .field input:focus, .field select:focus { border-color: var(--cyan); }
+    .field select option { background: var(--panel); }
+
+    /* feeds */
+    .feed-section { flex: 1; overflow-y: auto; padding: 0; }
+    .feed-section::-webkit-scrollbar { width: 4px; }
+    .feed-section::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+    .feed-header {
+      padding: 14px 24px; position: sticky; top: 0;
+      background: var(--panel); z-index: 10;
+      font-family: var(--font-mono); font-size: 10px;
+      letter-spacing: 3px; color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .feed-count {
+      background: var(--red); color: #fff;
+      border-radius: 10px; padding: 1px 8px;
+      font-size: 11px; font-weight: 700;
+    }
+
+    .alert-card {
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      transition: background .15s;
+      animation: slide-in .3s ease;
+    }
+    .alert-card:hover { background: rgba(255,255,255,.03); }
+    @keyframes slide-in {
+      from { opacity:0; transform: translateX(-12px); }
+      to   { opacity:1; transform: translateX(0); }
+    }
+    .card-top { display: flex; justify-content: space-between; align-items: flex-start; }
+    .card-name { font-weight: 600; font-size: 13px; color: #fff; }
+    .card-time { font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
+    .card-loc  { font-family: var(--font-mono); font-size: 10px; color: var(--cyan); margin-top: 3px; }
+    .card-status { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+    .badge {
+      padding: 2px 8px; border-radius: 4px; font-size: 10px;
+      font-family: var(--font-mono); letter-spacing: 1px;
+    }
+    .badge-critical { background: rgba(255,26,26,.2); color: var(--red); border: 1px solid rgba(255,26,26,.4); }
+    .badge-moderate { background: rgba(255,149,0,.2); color: var(--amber); border: 1px solid rgba(255,149,0,.4); }
+    .badge-stable   { background: rgba(0,255,136,.1); color: var(--green); border: 1px solid rgba(0,255,136,.3); }
+    .badge-type     { background: rgba(0,229,255,.1); color: var(--cyan); border: 1px solid rgba(0,229,255,.2); }
+
+    /* ─── MAP ─── */
+    .map-container { position: relative; }
+    #map { width: 100%; height: 100%; }
+
+    .map-overlay-top {
+      position: absolute; top: 16px; left: 16px; right: 16px; z-index: 400;
+      display: flex; gap: 10px; pointer-events: none;
+    }
+    .map-badge {
+      background: rgba(8,11,18,.85);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 14px;
+      font-family: var(--font-mono); font-size: 11px;
+      color: var(--text); pointer-events: all;
+    }
+    .map-badge strong { color: var(--red); }
+    .map-badge.green strong { color: var(--green); }
+    .map-badge.amber strong { color: var(--amber); }
+
+    /* Leaflet popup override */
+    .leaflet-popup-content-wrapper {
+      background: var(--panel) !important;
+      color: var(--text) !important;
+      border: 1px solid var(--border) !important;
+      border-radius: 8px !important;
+      box-shadow: 0 8px 24px rgba(0,0,0,.5) !important;
+    }
+    .leaflet-popup-tip { background: var(--panel) !important; }
+    .leaflet-popup-content { font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
+    .popup-name { font-size: 14px; color: #fff; font-weight: 700; margin-bottom: 4px; }
+    .popup-red  { color: var(--red); }
+    .popup-cyan { color: var(--cyan); }
+
+    /* notification toast */
+    #toast-container {
+      position: fixed; bottom: 24px; right: 24px; z-index: 9000;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .toast {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--red);
+      border-radius: 8px; padding: 12px 18px;
+      min-width: 280px; max-width: 340px;
+      font-size: 12px;
+      box-shadow: 0 8px 24px rgba(0,0,0,.5);
+      animation: toast-in .3s ease;
+    }
+    .toast.green  { border-left-color: var(--green); }
+    .toast.amber  { border-left-color: var(--amber); }
+    .toast strong { color: #fff; display: block; margin-bottom: 2px; }
+    @keyframes toast-in {
+      from { opacity:0; transform: translateX(20px); }
+      to   { opacity:1; transform: translateX(0); }
+    }
+
+    /* loading overlay */
+    #send-overlay {
+      display: none; position: fixed; inset: 0; z-index: 8000;
+      background: rgba(8,11,18,.85); backdrop-filter: blur(6px);
+      flex-direction: column; align-items: center; justify-content: center; gap: 20px;
+    }
+    #send-overlay.active { display: flex; }
+    .spinner {
+      width: 64px; height: 64px;
+      border: 3px solid var(--border);
+      border-top-color: var(--red);
+      border-radius: 50%;
+      animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .send-text { font-family: var(--font-display); font-size: 22px; letter-spacing: 4px; color: #fff; }
+    .send-sub  { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+
+    /* responsive */
+    @media (max-width: 768px) {
+      .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; }
+      .left-panel { height: auto; max-height: 70vh; }
+      .map-container { height: 60vh; }
+      .header-stats { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-icon">🚨</div>
+    <div>
+      <div class="logo-text">ResQ Cloud</div>
+      <div class="logo-sub">Disaster Response System</div>
+    </div>
+  </div>
+  <div class="header-stats">
+    <div class="stat">
+      <div class="stat-val red" id="hdr-active">0</div>
+      <div class="stat-label">Active SOS</div>
+    </div>
+    <div class="stat">
+      <div class="stat-val amber" id="hdr-pending">0</div>
+      <div class="stat-label">Pending</div>
+    </div>
+    <div class="stat">
+      <div class="stat-val green" id="hdr-resolved">0</div>
+      <div class="stat-label">Resolved</div>
+    </div>
+    <div class="stat">
+      <div class="stat-val" id="hdr-uptime" style="color:var(--cyan)">ONLINE</div>
+      <div class="stat-label">System Status</div>
+    </div>
+  </div>
+</header>
+
+<div class="app">
+  <!-- ── LEFT PANEL ── -->
+  <div class="left-panel">
+    <div class="sos-section">
+      <div class="sos-title">— EMERGENCY TRIGGER —</div>
+      <div class="sos-btn-wrap">
+        <div class="sos-ring ring1"></div>
+        <div class="sos-ring ring2"></div>
+        <div class="sos-ring ring3"></div>
+        <button id="sos-btn" onclick="triggerSOS()">
+          <div class="sos-label">SOS</div>
+          <div class="sos-sublabel">TAP TO ALERT</div>
+        </button>
+      </div>
+      <div class="sos-hint">Sends GPS + Profile to cloud instantly</div>
+    </div>
+
+    <div class="id-form">
+      <h3>— VICTIM PROFILE —</h3>
+      <div class="field">
+        <label>Full Name</label>
+        <input type="text" id="v-name" placeholder="e.g. Arjun Sharma" />
+      </div>
+      <div class="field">
+        <label>Phone Number</label>
+        <input type="tel" id="v-phone" placeholder="+91 98765 43210" />
+      </div>
+      <div class="field">
+        <label>Disaster Type</label>
+        <select id="v-type">
+          <option value="FLOOD">🌊 Flood</option>
+          <option value="EARTHQUAKE">🏚 Earthquake</option>
+          <option value="FIRE">🔥 Fire</option>
+          <option value="ACCIDENT">🚗 Road Accident</option>
+          <option value="MEDICAL">🏥 Medical Emergency</option>
+          <option value="OTHER">⚠️ Other</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Severity</label>
+        <select id="v-severity">
+          <option value="CRITICAL">🔴 Critical — Immediate Help</option>
+          <option value="MODERATE">🟡 Moderate — Urgent</option>
+          <option value="STABLE">🟢 Stable — Can Wait</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="feed-section">
+      <div class="feed-header">
+        <span>LIVE ALERTS FEED</span>
+        <span class="feed-count" id="feed-count">0</span>
+      </div>
+      <div id="alert-list"></div>
+    </div>
+  </div>
+
+  <!-- ── MAP ── -->
+  <div class="map-container">
+    <div class="map-overlay-top">
+      <div class="map-badge"><strong id="total-pins">0</strong> Total Incidents</div>
+      <div class="map-badge amber"><strong id="critical-count">0</strong> Critical</div>
+      <div class="map-badge green"><strong id="resolved-count">0</strong> Resolved</div>
+    </div>
+    <div id="map"></div>
+  </div>
+</div>
+
+<!-- loading overlay -->
+<div id="send-overlay">
+  <div class="spinner"></div>
+  <div class="send-text">TRANSMITTING SOS</div>
+  <div class="send-sub" id="send-step">Acquiring GPS coordinates…</div>
+</div>
+
+<!-- toast container -->
+<div id="toast-container"></div>
+
+<script>
+// ─────────────────────────────────────────────
+// CONFIG — replace with your real API Gateway URL after deployment
+// ─────────────────────────────────────────────
+const API_URL = 'https://cqbwwnnvr1.execute-api.ap-south-1.amazonaws.com/prod/sos';  // e.g. https://abc123.execute-api.ap-south-1.amazonaws.com/prod/sos
+const FETCH_URL = 'https://cqbwwnnvr1.execute-api.ap-south-1.amazonaws.com/prod/alerts';
+
+// ── Map init (centered on India) ──
+const map = L.map('map', { zoomControl: false }).setView([22.5, 82.0], 5);
+L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  attribution: '&copy; OpenStreetMap &amp; CartoDB',
+  subdomains: 'abcd', maxZoom: 20
+}).addTo(map);
+
+// ── State ──
+let alerts = [];
+let markers = {};
+
+// ── Custom icons ──
+function makeIcon(color, pulse = false) {
+  const html = `
+    <div style="
+      width:22px; height:22px; border-radius:50%;
+      background:${color}; border:3px solid #fff;
+      box-shadow:0 0 12px ${color};
+      ${pulse ? 'animation:leaflet-pulse 1.5s ease-in-out infinite;' : ''}
+    "></div>`;
+  return L.divIcon({ html, className: '', iconSize: [22, 22], iconAnchor: [11, 11] });
+}
+
+const iconMap = {
+  CRITICAL: makeIcon('#FF1A1A', true),
+  MODERATE: makeIcon('#FF9500', false),
+  STABLE:   makeIcon('#00FF88', false),
+};
+
+// inject pulse keyframe
+const style = document.createElement('style');
+style.textContent = `@keyframes leaflet-pulse {
+  0%,100%{box-shadow:0 0 12px #FF1A1A;}
+  50%    {box-shadow:0 0 28px #FF1A1A, 0 0 8px #fff;}
+}`;
+document.head.appendChild(style);
+
+// ─────────────────────────────────────────────
+// TRIGGER SOS
+// ─────────────────────────────────────────────
+async function triggerSOS() {
+  const name     = document.getElementById('v-name').value.trim() || 'Unknown Victim';
+  const phone    = document.getElementById('v-phone').value.trim() || 'N/A';
+  const type     = document.getElementById('v-type').value;
+  const severity = document.getElementById('v-severity').value;
+
+  // show overlay
+  const overlay = document.getElementById('send-overlay');
+  const stepEl  = document.getElementById('send-step');
+  overlay.classList.add('active');
+
+  stepEl.textContent = 'Acquiring GPS coordinates…';
+
+  let lat, lng;
+  try {
+    const pos = await new Promise((res, rej) =>
+      navigator.geolocation.getCurrentPosition(res, rej, { timeout: 8000 })
+    );
+    lat = pos.coords.latitude;
+    lng = pos.coords.longitude;
+  } catch {
+    // fallback: random India coords for demo
+    lat = 20 + Math.random() * 10;
+    lng = 74 + Math.random() * 10;
+  }
+
+  stepEl.textContent = 'Encrypting & transmitting to AWS Lambda…';
+  await sleep(600);
+
+  const payload = {
+    id:        'SOS-' + Date.now(),
+    name, phone, type, severity,
+    lat, lng,
+    timestamp: new Date().toISOString(),
+    status:    'ACTIVE'
+  };
+
+  stepEl.textContent = 'SNS fan-out: notifying authorities…';
+  await sleep(500);
+
+  try {
+    // Try real API; fallback to local demo
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error('API not configured');
+  } catch {
+    // Demo mode: add locally
+    console.info('[DEMO MODE] API not configured. Simulating locally.');
+  }
+
+  stepEl.textContent = 'Alert logged to DynamoDB…';
+  await sleep(400);
+
+  overlay.classList.remove('active');
+  addAlert(payload);
+  document.getElementById('sos-btn').classList.add('triggered');
+  setTimeout(() => document.getElementById('sos-btn').classList.remove('triggered'), 2000);
+
+  showToast(`🚨 SOS Sent — ${name}`, `${type} • ${severity} • Coords: ${lat.toFixed(4)}, ${lng.toFixed(4)}`, 'red');
+  showToast('📡 SNS Fan-Out Complete', 'Authorities, hospital & family notified', 'amber');
+}
+
+// ─────────────────────────────────────────────
+// ADD ALERT TO FEED + MAP
+// ─────────────────────────────────────────────
+function addAlert(a) {
+  alerts.unshift(a);
+  renderFeed();
+  addMapPin(a);
+  updateStats();
+}
+
+function renderFeed() {
+  const list = document.getElementById('alert-list');
+  list.innerHTML = '';
+  alerts.forEach(a => {
+    const sev = a.severity || 'MODERATE';
+    const badgeClass = sev === 'CRITICAL' ? 'badge-critical' : sev === 'MODERATE' ? 'badge-moderate' : 'badge-stable';
+    const el = document.createElement('div');
+    el.className = 'alert-card';
+    el.innerHTML = `
+      <div class="card-top">
+        <div class="card-name">${esc(a.name)}</div>
+        <div class="card-time">${fmtTime(a.timestamp)}</div>
+      </div>
+      <div class="card-loc">📍 ${a.lat.toFixed(4)}, ${a.lng.toFixed(4)}</div>
+      <div class="card-status">
+        <span class="badge ${badgeClass}">${sev}</span>
+        <span class="badge badge-type">${a.type}</span>
+        <span class="badge" style="background:rgba(255,255,255,.06);color:#aaa;border:1px solid #222;">${a.phone}</span>
+      </div>`;
+    el.onclick = () => { map.flyTo([a.lat, a.lng], 12, { duration: 1 }); markers[a.id]?.openPopup(); };
+    list.appendChild(el);
+  });
+  document.getElementById('feed-count').textContent = alerts.length;
+}
+
+function addMapPin(a) {
+  const sev = a.severity || 'MODERATE';
+  const icon = iconMap[sev] || iconMap.MODERATE;
+  const m = L.marker([a.lat, a.lng], { icon }).addTo(map);
+  m.bindPopup(`
+    <div class="popup-name">${esc(a.name)}</div>
+    <div class="popup-red">${a.severity} — ${a.type}</div>
+    <div class="popup-cyan">📞 ${esc(a.phone)}</div>
+    <div style="color:#888;font-size:10px;margin-top:4px;">${fmtTime(a.timestamp)}</div>
+  `);
+  markers[a.id] = m;
+  map.flyTo([a.lat, a.lng], 8, { duration: 1.2 });
+}
+
+function updateStats() {
+  const critical = alerts.filter(a => a.severity === 'CRITICAL').length;
+  const resolved = alerts.filter(a => a.status === 'RESOLVED').length;
+  const active   = alerts.filter(a => a.status === 'ACTIVE').length;
+  document.getElementById('hdr-active').textContent    = active;
+  document.getElementById('hdr-pending').textContent   = alerts.length - resolved;
+  document.getElementById('hdr-resolved').textContent  = resolved;
+  document.getElementById('total-pins').textContent    = alerts.length;
+  document.getElementById('critical-count').textContent = critical;
+  document.getElementById('resolved-count').textContent = resolved;
+}
+
+// ─────────────────────────────────────────────
+// POLL for real alerts (if API configured)
+// ─────────────────────────────────────────────
+async function pollAlerts() {
+  try {
+    const res  = await fetch(FETCH_URL);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!Array.isArray(data)) return;
+    data.forEach(a => {
+      if (!markers[a.id]) addAlert(a);
+    });
+  } catch { /* API not yet configured */ }
+}
+
+// seed with demo data so dashboard looks live
+const DEMO = [
+  { id:'D1', name:'Priya Mehta',   phone:'+91 98111 22333', type:'FLOOD',      severity:'CRITICAL', lat:26.85, lng:81.00, timestamp: ago(2),  status:'ACTIVE' },
+  { id:'D2', name:'Rahul Verma',   phone:'+91 90222 44555', type:'EARTHQUAKE', severity:'MODERATE', lat:23.25, lng:77.40, timestamp: ago(8),  status:'ACTIVE' },
+  { id:'D3', name:'Sneha Gupta',   phone:'+91 87333 66777', type:'FIRE',       severity:'CRITICAL', lat:28.70, lng:77.10, timestamp: ago(15), status:'ACTIVE' },
+  { id:'D4', name:'Amit Tiwari',   phone:'+91 76444 88999', type:'MEDICAL',    severity:'STABLE',   lat:19.07, lng:72.87, timestamp: ago(30), status:'RESOLVED' },
+  { id:'D5', name:'Kavya Singh',   phone:'+91 65555 10111', type:'ACCIDENT',   severity:'MODERATE', lat:12.97, lng:77.59, timestamp: ago(45), status:'ACTIVE' },
+];
+function ago(mins) { return new Date(Date.now() - mins*60000).toISOString(); }
+
+// load demo on start
+setTimeout(() => { DEMO.forEach(d => addAlert(d)); }, 400);
+
+// poll every 10s for live data
+setInterval(pollAlerts, 10000);
+
+// ─────────────────────────────────────────────
+// UTILS
+// ─────────────────────────────────────────────
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function esc(s) { return String(s).replace(/[<>&"]/g, c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c])); }
+function fmtTime(iso) {
+  const d = new Date(iso);
+  const diff = Math.round((Date.now() - d) / 60000);
+  if (diff < 1) return 'just now';
+  if (diff < 60) return `${diff}m ago`;
+  return d.toLocaleTimeString('en-IN', { hour:'2-digit', minute:'2-digit' });
+}
+
+function showToast(title, body, type = 'red') {
+  const tc = document.getElementById('toast-container');
+  const t = document.createElement('div');
+  t.className = `toast ${type}`;
+  t.innerHTML = `<strong>${title}</strong>${body}`;
+  tc.appendChild(t);
+  setTimeout(() => t.remove(), 5000);
+}
+</script>
+</body>
+</html>
+

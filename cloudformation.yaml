@@ -1,0 +1,261 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  ResQ Cloud — Serverless Disaster Management System
+  Creates: DynamoDB table, SNS topic, two Lambda functions, API Gateway
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Email address to receive SOS alerts
+    Default: rescueteam@example.com
+
+  ProjectName:
+    Type: String
+    Default: resq-cloud
+
+Resources:
+
+  # ─────────────────────────────────────────────
+  # 1. DYNAMODB — Stores all SOS alerts
+  # ─────────────────────────────────────────────
+  SOSAlertsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${ProjectName}-alerts'
+      BillingMode: PAY_PER_REQUEST   # Truly serverless — you pay per read/write, not per hour
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      StreamSpecification:
+        StreamViewType: NEW_IMAGE     # Enables real-time triggers if needed later
+
+  # ─────────────────────────────────────────────
+  # 2. SNS — Fan-out notifications
+  # ─────────────────────────────────────────────
+  SOSAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${ProjectName}-alerts'
+      DisplayName: ResQ Cloud SOS Alerts
+
+  EmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref SOSAlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # ─────────────────────────────────────────────
+  # 3. IAM ROLE — Lambda execution role
+  # ─────────────────────────────────────────────
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-lambda-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: SOSPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:GetItem
+                  - dynamodb:Scan
+                  - dynamodb:Query
+                  - dynamodb:UpdateItem
+                Resource: !GetAtt SOSAlertsTable.Arn
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref SOSAlertsTopic
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: arn:aws:logs:*:*:*
+
+  # ─────────────────────────────────────────────
+  # 4. LAMBDA — SOS Handler
+  # ─────────────────────────────────────────────
+  SOSHandlerFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${ProjectName}-sos-handler'
+      Runtime: python3.11
+      Handler: sos_handler.lambda_handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Timeout: 30
+      MemorySize: 128
+      Environment:
+        Variables:
+          DYNAMO_TABLE: !Ref SOSAlertsTable
+          SNS_TOPIC_ARN: !Ref SOSAlertsTopic
+      # NOTE: Upload your Lambda ZIP here or use inline code for simple functions
+      Code:
+        ZipFile: |
+          import json
+          def lambda_handler(event, context):
+              return {'statusCode': 200, 'body': json.dumps({'message': 'Replace with sos_handler.py'})}
+
+  # ─────────────────────────────────────────────
+  # 5. LAMBDA — Get Alerts
+  # ─────────────────────────────────────────────
+  GetAlertsFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${ProjectName}-get-alerts'
+      Runtime: python3.11
+      Handler: get_alerts.lambda_handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Timeout: 30
+      MemorySize: 128
+      Environment:
+        Variables:
+          DYNAMO_TABLE: !Ref SOSAlertsTable
+      Code:
+        ZipFile: |
+          import json
+          def lambda_handler(event, context):
+              return {'statusCode': 200, 'body': json.dumps([])}
+
+  # ─────────────────────────────────────────────
+  # 6. API GATEWAY
+  # ─────────────────────────────────────────────
+  ResQApi:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: !Sub '${ProjectName}-api'
+      Description: ResQ Cloud SOS API
+      EndpointConfiguration:
+        Types: [REGIONAL]
+
+  # /sos resource
+  SOSResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref ResQApi
+      ParentId: !GetAtt ResQApi.RootResourceId
+      PathPart: sos
+
+  # POST /sos
+  SOSMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref ResQApi
+      ResourceId: !Ref SOSResource
+      HttpMethod: POST
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${SOSHandlerFunction.Arn}/invocations'
+
+  # OPTIONS /sos (CORS)
+  SOSOptions:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref ResQApi
+      ResourceId: !Ref SOSResource
+      HttpMethod: OPTIONS
+      AuthorizationType: NONE
+      Integration:
+        Type: MOCK
+        RequestTemplates:
+          application/json: '{"statusCode": 200}'
+        IntegrationResponses:
+          - StatusCode: '200'
+            ResponseParameters:
+              method.response.header.Access-Control-Allow-Origin: "'*'"
+              method.response.header.Access-Control-Allow-Methods: "'POST,OPTIONS'"
+              method.response.header.Access-Control-Allow-Headers: "'Content-Type'"
+      MethodResponses:
+        - StatusCode: '200'
+          ResponseParameters:
+            method.response.header.Access-Control-Allow-Origin: true
+            method.response.header.Access-Control-Allow-Methods: true
+            method.response.header.Access-Control-Allow-Headers: true
+
+  # /alerts resource
+  AlertsResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref ResQApi
+      ParentId: !GetAtt ResQApi.RootResourceId
+      PathPart: alerts
+
+  # GET /alerts
+  AlertsMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref ResQApi
+      ResourceId: !Ref AlertsResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub 'arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${GetAlertsFunction.Arn}/invocations'
+
+  # API Deployment + Stage
+  ApiDeployment:
+    Type: AWS::ApiGateway::Deployment
+    DependsOn: [SOSMethod, AlertsMethod]
+    Properties:
+      RestApiId: !Ref ResQApi
+      StageName: prod
+
+  # Lambda permissions
+  SOSHandlerPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref SOSHandlerFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ResQApi}/*/POST/sos'
+
+  GetAlertsPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GetAlertsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ResQApi}/*/GET/alerts'
+
+# ─────────────────────────────────────────────
+# OUTPUTS — Copy these after deployment!
+# ─────────────────────────────────────────────
+Outputs:
+  ApiUrl:
+    Description: "Your API Gateway base URL — paste into index.html"
+    Value: !Sub 'https://${ResQApi}.execute-api.${AWS::Region}.amazonaws.com/prod'
+
+  SOSEndpoint:
+    Description: "POST to this URL to trigger SOS"
+    Value: !Sub 'https://${ResQApi}.execute-api.${AWS::Region}.amazonaws.com/prod/sos'
+
+  AlertsEndpoint:
+    Description: "GET from this URL for live alerts"
+    Value: !Sub 'https://${ResQApi}.execute-api.${AWS::Region}.amazonaws.com/prod/alerts'
+
+  DynamoDBTable:
+    Description: "DynamoDB table name"
+    Value: !Ref SOSAlertsTable
+
+  SNSTopic:
+    Description: "SNS Topic ARN"
+    Value: !Ref SOSAlertsTopic
